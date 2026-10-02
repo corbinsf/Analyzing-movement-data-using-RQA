@@ -1,0 +1,327 @@
+---
+title: "mRQA Analyses - Solo Pick & Place Task"
+author: "Sierra Corbin"
+output: 
+  html_document:
+    toc: TRUE
+    toc_float: TRUE
+    toc_collapsed: TRUE
+    number_sections: true  
+    theme: cerulean 
+editor_options: 
+  chunk_output_type: console
+---
+# Packages install/load
+```{r setup, include = FALSE}
+knitr::opts_chunk$set(message = FALSE)
+
+```
+
+```{r echo = FALSE}
+#install.packages("pacman")
+pacman::p_load(tidyverse, # easy coding
+               car,
+               Hmisc,
+               ppcor,
+               MASS, 
+               mctest, 
+               fBasics, 
+               foreign, 
+               jtools, 
+               lmerTest, 
+               lme4, 
+               tidyverse, 
+               dplyr, 
+               data.table, 
+               performance,
+               ggpubr, # adding borders around plot
+               gridExtra,# placing multiple plots into grid
+               glue,
+               ggplot2,
+               cowplot,
+               stringr,
+               profvis,
+               afex, # a new way to do ANOVA
+               emmeans, # a different way to do contrasts
+               ez, # get info on design of ANOVA, also can run ezANOVA
+               Rmisc, # getting summary data
+               cowplot, 
+               psych,
+               readr,
+               DHARMa, 
+               plotly,
+               robustlmm,
+               rstatix,
+               see, #TJD
+               qqplotr,
+               ggeffects)  
+
+# options(scipen=999)
+
+working_dir <- working_dir <- "" #You'll want to change this to your needs
+data_dir <- glue(working_dir, "")
+resultsfile <- glue(data_dir, "")
+resultsfilemeans <- glue(data_dir, "")
+```
+
+# Bring in the Data & Look at CESD Scores distribution:
+
+## All-trials:
+```{r echo = FALSE}
+avgCRQAcond <- read.csv(resultsfile, header = T)
+
+names(avgCRQAcond) <- c("")
+
+summary(avgCRQAcond)
+avgCRQAcond$Person <- as.factor(avgCRQAcond$Person)
+avgCRQAcond$Trial <- as.factor(avgCRQAcond$Trial)
+avgCRQAcond$Weight_Cond <- as.factor(avgCRQAcond$Weight_Cond)
+avgCRQAcond$CESD_Level <- as.factor(avgCRQAcond$CESD_Level)
+
+avgCRQAcond$CESD_Level <- relevel(avgCRQAcond$CESD_Level, ref = "Below Threshold")
+avgCRQAcond$CESD_cent <- as.numeric(scale(avgCRQAcond$CESD, scale = FALSE))
+
+```
+
+## Means data:
+```{r echo = FALSE}
+psCRQAcond <- read.csv(resultsfilemeans, header = T)
+names(psCRQAcond) <- c("")
+
+summary(psCRQAcond)
+psCRQAcond$Person <- as.factor(psCRQAcond$Person)
+psCRQAcond$Trial <- as.factor(psCRQAcond$Trial)
+psCRQAcond$Weight_Cond <- as.factor(psCRQAcond$Weight_Cond)
+psCRQAcond$CESD_Level <- as.factor(psCRQAcond$CESD_Level)
+
+psCRQAcond$CESD_Level <- relevel(psCRQAcond$CESD_Level, ref = "Below Threshold")
+psCRQAcond$CESD_cent <- as.numeric(scale(psCRQAcond$CESD, scale = FALSE))
+
+```
+
+## Depression Score Histogram (All participants):
+
+#### Distribution of Symptoms is slightly right skewed
+
+```{r echo = FALSE}
+DepPlot <- gghistogram(
+  psCRQAcond, x = "CESD", fill = "lightgray", bins=20,
+  add_density = TRUE) +
+  theme_apa(legend.use.title=TRUE) + xlab("Individual Depression Severity (Score)") + ylab("Frequency (Score)") + theme(text = element_text(size = 18, family="serif"), axis.title.x = element_text(size = 16), axis.title.y = element_text(size = 16)) 
+
+DepPlot
+
+
+DepPlot2 <- ggplot(psCRQAcond, aes(x=CESD_Level, y=CESD)) + 
+    stat_boxplot(geom = "errorbar", width = 0.2, position = position_dodge(0.8)) +
+  geom_boxplot(position = position_dodge(0.8), outlier.shape = NA) + geom_hline(yintercept = 16, linetype = "dashed", color = "#184860FF") + geom_jitter(color="black", size=2, alpha=0.5) + scale_fill_grey() + theme_apa(legend.use.title=TRUE) + xlab("Individual Depression Severity (Level)") + ylab("Individual Depressive Severity (Score)") + theme(text = element_text(size = 18, family="serif"), axis.title.x = element_text(size = 16), axis.title.y = element_text(size = 16))
+
+DepPlot2
+```
+
+# MAIN ANALYSES:
+
+#### We are interested in Weight Condition (1.00, 1.50, 2.00) and Individual Depressive Severity
+
+## Linear Mixed Models RQA Parameters
+
+### Evaluating Intrapersonal %RR by Weight Condition & Individual Depressive Severity (continuous):
+
+####  CHOICE MODEL: %RR: 
+
+```{r}
+RR_box <- ggplot(avgCRQAcond, aes(x = Weight_Cond, y = RecurrenceRate)) +
+  geom_boxplot()
+
+ggplotly(RR_box)
+
+# Automatically groups and runs the boxplot/IQR rule
+outliers_rr <- avgCRQAcond %>%
+  group_by(Weight_Cond) %>%
+  identify_outliers(RecurrenceRate)
+
+print(outliers_rr)
+
+data_reduced_RR = avgCRQAcond %>% filter(!File %in% outliers_rr$File)
+
+# model0 <- lmer(RecurrenceRate ~ (1|Person), data_reduced_RR) # hierarchical comparison of effects -- only random effect
+model1 <- lmer(RecurrenceRate ~ CESD_cent * Weight_Cond + (1|Person), data_reduced_RR) # then the main effects
+# anova(model0, model1)
+anova(model1) 
+
+simulateResiduals(model1, n = 1000) |> plot()
+```
+
+### PLOT CHOICE MODEL: %RR: 
+
+```{r echo = FALSE}
+model1 <- lmer(RecurrenceRate ~ CESD * Weight_Cond + (1|Person), data_reduced_RR)
+
+predREC1 <- predict_response(model1, terms = c("CESD [all]", "Weight_Cond"), margin = "marginalmeans")
+
+RECplot <- ggplot(predREC1, aes(x = x, y = predicted, color = group, fill = group)) +
+  geom_point(data = data_reduced_RR,
+              aes(x = CESD, y = RecurrenceRate, color = Weight_Cond),   
+              inherit.aes = FALSE, alpha = 0.4, size = 1.4) +
+    geom_ribbon(aes(ymin = conf.low, ymax = conf.high), alpha = 0.12, color = NA) +
+  geom_line(linewidth = 1.5) +
+  labs(x = "Individual Depression Severity (Score)", y = "Intrapersonal %RR",
+        color = "Weight Block Condition", fill = "Weight Block Condition") +
+  theme_apa(legend.use.title = TRUE) +
+  theme(text = element_text(size = 16, family = "serif"), axis.title.x = element_text(size = 16), axis.title.y = element_text(size = 16)) +
+  scale_fill_manual(values = c("#184860FF", "#623DBFFF", "#7A3A9AFF")) +
+  
+  scale_color_manual(values = c("#184860FF", "#623DBFFF", "#7A3A9AFF")) + 
+  
+  theme(legend.position = c(0.85, 0.15))
+
+  # scale_y_continuous(expand = c(0,0), limits = c(.03, .08)) 
+
+ggplotly(RECplot)
+RECplot
+
+ggsave(RECplot, 
+       filename = paste0(working_dir, "/Graphics/S2_REC.png"),
+       device = "png",
+       height = 6, width = 8, units = "in")
+
+```
+
+### Evaluating Intrapersonal Max Line Length by Weight Condition & Individual Depressive Severity (continuous):
+
+####  CHOICE MODEL: MaxLineLength: 
+
+```{r}
+Lmax_box <- ggplot(avgCRQAcond, aes(x = Weight_Cond, y = MaxLineLength)) +
+  geom_boxplot()
+
+ggplotly(Lmax_box)
+
+# Automatically groups and runs the boxplot/IQR rule
+outliers_lmax <- avgCRQAcond %>%
+  group_by(Weight_Cond) %>%
+  identify_outliers(MaxLineLength)
+
+print(outliers_lmax)
+
+data_reduced_Lmax = avgCRQAcond %>% filter(!File %in% outliers_lmax$File)
+
+# model0 <- lmer(MaxLineLength ~ (1|Person), data_reduced_Lmax) # hierarchical comparison of effects -- only random effect
+model1 <- lmer(MaxLineLength ~ CESD_cent * Weight_Cond + (1|Person), data_reduced_Lmax) # then the main effects
+
+# anova(model0, model1)
+anova(model1)
+
+# check_model(model1, panel = FALSE) |> plot()
+# plot(residuals(model1))
+simulateResiduals(model1, n = 1000) |> plot()
+
+model1b <- rlmer(MaxLineLength ~ CESD_cent * Weight_Cond + (1|Person), data_reduced_Lmax) 
+emmeans::joint_tests(model1b)
+
+```
+
+### PLOT CHOICE MODEL: MaxLineLength: 
+
+```{r echo = FALSE}
+model1b <- rlmer(MaxLineLength ~ CESD * Weight_Cond + (1|Person), data_reduced_Lmax) 
+
+predLmax <- predict_response(model1b, terms = c("CESD [all]", "Weight_Cond"), margin = "marginalmeans")
+
+Lmaxplot <- ggplot(predLmax, aes(x = x, y = predicted, color = group, fill = group)) +
+  geom_point(data = data_reduced_Lmax,
+              aes(x = CESD, y = MaxLineLength, color = Weight_Cond),   
+              inherit.aes = FALSE, alpha = 0.4, size = 1.4) +
+    geom_ribbon(aes(ymin = conf.low, ymax = conf.high), alpha = 0.12, color = NA) +
+  geom_line(linewidth = 1.5) +
+  labs(x = "Individual Depression Severity (Score)", y = "Intrapersonal Max Line Length",
+        color = "Weight Block Condition", fill = "Weight Block Condition") +
+  theme_apa(legend.use.title = TRUE) +
+  theme(text = element_text(size = 16, family = "serif"), axis.title.x = element_text(size = 16), axis.title.y = element_text(size = 16)) +
+  scale_fill_manual(values = c("#184860FF", "#623DBFFF", "#7A3A9AFF")) +
+  
+  scale_color_manual(values = c("#184860FF", "#623DBFFF", "#7A3A9AFF")) +
+
+  scale_y_continuous(expand = c(0,0), limits = c(25, 175)) +
+  
+  theme(legend.position = c(0.85, 0.85))
+
+ggplotly(Lmaxplot)
+Lmaxplot
+
+ggsave(Lmaxplot, 
+       filename = paste0(working_dir, "/Graphics/S2_Lmax.png"),
+       device = "png",
+       height = 6, width = 8, units = "in")
+
+```
+
+## Linear Regressions on Pro-sociality Measures (Pro-social Behavioral Intentions & General Pro-sociality)
+
+### Pro-social Behavioral Intentions by Individual Depressive Symptoms (Score):
+
+```{r}
+PBIS_plot <- ggplot(psCRQAcond, aes(y = PBIS_score)) +
+  geom_boxplot()
+
+ggplotly(PBIS_plot)
+
+# Automatically groups and runs the boxplot/IQR rule
+outliers_df <- psCRQAcond %>%
+  identify_outliers(PBIS_score)
+
+print(outliers_df)
+
+data_reduced = psCRQAcond %>% filter(!File %in% outliers_df$File)
+
+pbisTest <- lm(PBIS_score ~ CESD, data_reduced)
+summary(pbisTest)
+anova(pbisTest)
+```
+
+```{r echo = FALSE}
+plot1 <- ggplot(data_reduced, aes(x = CESD, y = PBIS_score)) + 
+  geom_point(alpha = 0.4, size = 1.4) + stat_smooth(method="lm", fullrange = TRUE, se=TRUE, color = "#184860FF", fill = "#184860FF", level = 0.95, alpha = 0.12) + theme_apa(legend.use.title=TRUE) + xlab("Individual Depression Severity") + ylab("Prosocial Behavioral Intentions Score") + theme(text = element_text(size = 18, family="serif"), axis.title.x = element_text(size = 16), axis.title.y = element_text(size = 16))
+
+ggplotly(plot1)
+plot1
+
+ggsave(plot1, 
+       filename = paste0(working_dir, "/Graphics/S2_PBIS1.png"),
+       device = "png",
+       height = 6, width = 8, units = "in")
+```
+
+### General Pro-sociality by Individual Depressive Symptoms (Score):
+
+```{r}
+GPS_plot <- ggplot(psCRQAcond, aes(y = Gen_PS)) +
+  geom_boxplot()
+
+ggplotly(GPS_plot)
+
+# Automatically groups and runs the boxplot/IQR rule
+outliers_df <- psCRQAcond %>%
+  identify_outliers(Gen_PS)
+
+print(outliers_df)
+
+data_reduced = psCRQAcond %>% filter(!File %in% outliers_df$File)
+
+genPS_test <- lm(Gen_PS ~ CESD_cent, data_reduced)
+summary(genPS_test)
+anova(genPS_test)
+```
+
+```{r echo = FALSE}
+plot3 <- ggplot(data_reduced, aes(x = CESD, y = Gen_PS )) +
+  geom_point(alpha = 0.4, size = 1.4, color = "#184860FF") + stat_smooth(method="lm", fullrange = TRUE, se=TRUE, color = "#184860FF", fill = "#184860FF", level = 0.95, alpha = 0.12) + theme_apa(legend.use.title=TRUE) + xlab("Individual Depression Severity") + ylab("General Prosociality Score") + theme(text = element_text(size = 18, family="serif"), axis.title.x = element_text(size = 16), axis.title.y = element_text(size = 16))
+
+ggplotly(plot3)
+plot3
+
+ggsave(plot3, 
+       filename = paste0(working_dir, "/Graphics/S2_GPS1.png"),
+       device = "png",
+       height = 6, width = 8, units = "in")
+```
